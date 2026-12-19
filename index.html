@@ -962,6 +962,11 @@ canvas#confetti{display:none!important}
 @keyframes cdbar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
 .lfoot .fbw small{display:block;margin-top:6px;font-size:15px;line-height:1.4}
 .lfoot .fbw small.fx::before{content:"Пример: ";opacity:.6;font-style:normal}
+.recbtn{display:inline-flex;gap:8px;align-items:center;padding:8px 14px;font-size:13px;letter-spacing:.04em}
+.recbtn .ico{width:16px;height:16px}
+.recbtn.on{border-color:#b3261e;color:#b3261e;animation:recp 1.2s ease-in-out infinite}
+@keyframes recp{50%{opacity:.55}}
+.spres .row{margin-top:10px;flex-wrap:wrap}
 </style>
 
 <div id="root"></div>
@@ -3072,6 +3077,7 @@ if(!canSpeak) document.documentElement.classList.add("nospeech");
 let voice=null;
 function pickVoice(){ try{ const vs=speechSynthesis.getVoices(); voice=vs.find(v=>/en[-_]GB/i.test(v.lang))||vs.find(v=>/^en/i.test(v.lang))||null; }catch(e){} }
 if(canSpeak){ pickVoice(); try{ speechSynthesis.onvoiceschanged=pickVoice; }catch(e){} }
+function sayRec(t){ if(t&&typeof AUDX!=="undefined"&&AUDX[audKey(t)]!=null) audPlay(t,.92); }
 function say(t,rate=.92){ if(!t) return; if(audPlay(t,rate)) return; if(t!==clean(t)&&audPlay(clean(t),rate)) return; sayTTS(t,rate); }
 function sayTTS(t,rate=.92){ if(!("speechSynthesis" in window)||!t) return; ACXBAD=true; try{ const ss=speechSynthesis; const u=new SpeechSynthesisUtterance(t); u.lang="en-GB"; if(voice) u.voice=voice; u.rate=rate; if(ss.speaking||ss.pending){ ss.cancel(); setTimeout(()=>ss.speak(u),80); } else ss.speak(u); }catch(e){} }
 const sayBtn=(t,label="Послушать")=>`<button class="say" data-say="${esc(t)}" aria-label="${label}: ${esc(t)}" title="${label}">${ico("speaker")}</button>`;
@@ -3152,9 +3158,10 @@ function spWords(s){
 function spScore(target,heard){
   const t=spWords(target), h=spWords(heard), m=t.length, n=h.length;
   const d=Array.from({length:m+1},()=>new Array(n+1).fill(0));
-  for(let i=m-1;i>=0;i--) for(let j=n-1;j>=0;j--) d[i][j]=t[i]===h[j]?d[i+1][j+1]+1:Math.max(d[i+1][j],d[i][j+1]);
+  const eq=(a,b)=>a===b||(a.length>4&&lev(a,b)<=1);
+  for(let i=m-1;i>=0;i--) for(let j=n-1;j>=0;j--) d[i][j]=eq(t[i],h[j])?d[i+1][j+1]+1:Math.max(d[i+1][j],d[i][j+1]);
   const hit=new Array(m).fill(false); let i=0,j=0;
-  while(i<m&&j<n){ if(t[i]===h[j]){ hit[i]=true; i++; j++; } else if(d[i+1][j]>=d[i][j+1]) i++; else j++; }
+  while(i<m&&j<n){ if(eq(t[i],h[j])){ hit[i]=true; i++; j++; } else if(d[i+1][j]>=d[i][j+1]) i++; else j++; }
   const matched=d[0][0]||0;
   const need=m-Math.floor(Math.max(0,m-1)/5);
   return {matched,total:m,hit,ok:m>0&&matched>=need,extra:Math.max(0,n-matched)};
@@ -3195,6 +3202,33 @@ function micStart(ex){
   r.onend=()=>{ if(REC===r) REC=null; ex.listening=false; if(finals&&finals.length&&L&&cur()===ex) speakEval(ex,finals); else if(L&&cur()===ex) render(); };
   try{ r.start(); }catch(e){ ex.listening=false; micBlocked=true; S.spMode="type"; render(); }
 }
+
+
+/* ---- record yourself and compare with the original (pronunciation practice, works without speech recognition) ---- */
+const CANREC=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+let RECM=null, RECEX=null, RECTO=null;
+function recHTML(ex){
+  if(!CANREC) return "";
+  if(RECEX===ex&&RECM) return `<button class="b3 ghost recbtn on" data-act="recstop">${ico("mic")}Стоп</button>`;
+  return `<button class="b3 ghost recbtn" data-act="rec">${ico("mic")}${ex.recUrl?"Записать ещё раз":"Записать себя"}</button>${ex.recUrl?`<button class="b3 ghost recbtn" data-act="recplay">${ico("speaker")}Моя запись</button>`:""}${ex.recErr?`<p class="errline">${esc(ex.recErr)}</p>`:""}`;
+}
+async function recStart(ex){
+  if(RECM) return recStop();
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:true});
+    const mime=["audio/mp4","audio/webm;codecs=opus","audio/webm"].find(m=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(m));
+    const mr=new MediaRecorder(st,mime?{mimeType:mime}:undefined), parts=[];
+    mr.ondataavailable=e=>{ if(e.data&&e.data.size) parts.push(e.data); };
+    mr.onstop=()=>{ st.getTracks().forEach(t=>t.stop()); clearTimeout(RECTO);
+      if(ex.recUrl) URL.revokeObjectURL(ex.recUrl);
+      ex.recUrl=parts.length?URL.createObjectURL(new Blob(parts,{type:mr.mimeType||mime||"audio/mp4"})):null;
+      RECM=null; RECEX=null; ACXBAD=true; if(S.view==="lesson") render(); };
+    RECM=mr; RECEX=ex; ex.recErr=""; mr.start(); render();
+    RECTO=setTimeout(recStop,8000);
+  }catch(e){ ex.recErr="Микрофон недоступен: разрешите Telegram доступ к микрофону в настройках телефона."; RECM=null; RECEX=null; render(); }
+}
+function recStop(){ if(RECM){ try{ RECM.stop(); }catch(e){ RECM=null; RECEX=null; } } }
+function recPlay(ex){ if(!ex.recUrl) return; const a=audEl(); try{ a.pause(); a.src=ex.recUrl; a.playbackRate=1; const p=a.play(); if(p&&p.catch) p.catch(()=>{}); }catch(e){} }
 
 /* =========================================================
    EXERCISES
@@ -3240,7 +3274,7 @@ function exChat(u,r,hist=true){
   return {type:"chat",mode:"pick",u,r,hist,rd,opts:shuffle(rd.o.map((o,k)=>({t:o[0],fb:o[1],ok:k===0}))),sel:null,say:rd.o[0][0]};
 }
 function exOrder(u){ const n=u.mail.lines.length; return {type:"order",u,pool:shuffle([...Array(n).keys()]),placed:[]}; }
-const again=ex=>{ if(XT[ex.type]){ const e=XT[ex.type].again?XT[ex.type].again(ex):null; if(e) e.retry=true; return e; } if(ex.type==="speak"){ const e=exSpeak({en:ex.en,ru:ex.ru,ref:ex.ref,u:ex.u},ex.mode); e.retry=true; return e; }
+const again=ex=>{ if(XT[ex.type]){ const e=XT[ex.type].again?XT[ex.type].again(ex):null; if(e) e.retry=true; return e; } if(ex.type==="speak"){ const e=exSpeak({en:ex.en,ru:ex.ru,ref:ex.ref,u:ex.u},ex.mode); e.retry=true; e.ph=ex.ph; e.note=ex.note; return e; }
   const f={mcq:exMcq,ru:exRu,listen:exListen,pic:exPic,gap:exGap,type:exType}[ex.type]; const e = (ex.type==="build"||ex.type==="lbuild") ? exBuild(ex.u,ex.i) : f ? f(ex.u,ex.i) : null; if(e) e.retry=true; return e; };
 
 /* lesson builders */
@@ -3366,14 +3400,14 @@ function speakEval(ex,alts){
   spStats(ex,ok,best);
   if(!ok&&S.voice) say(ex.en);
   save(); render();
-  if(ok&&S.spAuto!==false){ setTimeout(()=>{ if(L&&cur()===ex&&L.state==="checked") next(); },1300); }
+  if(ok&&!ex.ph&&S.spAuto!==false){ setTimeout(()=>{ if(L&&cur()===ex&&L.state==="checked") next(); },1300); }
 }
 function spStats(ex,ok,best){
   const words=ok?spLen(ex.en):Math.min(spLen(ex.en),spLen(ex.heard||ex.text||""));
   const sp=S.sp; sp.w+=words; sp.n++; if(ok) sp.ok++; sp.t+=ex.secs||0;
   sp.days[today()]=(sp.days[today()]||0)+words;
   L.spWords=(L.spWords||0)+words; L.spN=(L.spN||0)+1; if(ok) L.spOk=(L.spOk||0)+1; L.spSecs=(L.spSecs||0)+(ex.secs||0);
-  if(ex.mode!=="tr") return;
+  if(ex.mode!=="tr"||ex.ph) return;
   const perWord=(ex.secs||10)/Math.max(1,spLen(ex.en));
   if(ok&&ex.hint===0&&perWord<1.6){ sp.up++; sp.dn=0; if(sp.up>=3){ sp.lvl=Math.min(5,sp.lvl+1); sp.up=0; L.lvlMsg="Отлично идёт: фразы станут длиннее."; } }
   else if(!ok){ sp.dn++; sp.up=0; if(sp.dn>=2){ sp.lvl=Math.max(1,sp.lvl-1); sp.dn=0; L.lvlMsg="Сбавим темп: фразы станут короче."; } }
@@ -3871,11 +3905,11 @@ function exHTML(ex){
         else input=ex.shown||!tr?`<div class="selfans"><div class="big">${esc(ex.en)}</div>${sayBtn(ex.en)}</div><p class="hint">Совпало с тем, что вы сказали?</p>`:`<p class="hint">Скажите фразу вслух, потом откройте ответ и честно оцените себя.</p>`;
       }
       const modes=`<div class="seg spmodes" role="group" aria-label="Способ ответа">${SRC?`<button data-spmode="mic" aria-pressed="${m==="mic"}">${ico("mic")}Голос</button>`:""}<button data-spmode="type" aria-pressed="${m==="type"}">${ico("keyboard")}Текст</button><button data-spmode="self" aria-pressed="${m==="self"}">${ico("eye")}Самопроверка</button></div>`;
-      return `<div class="sptop"><span class="kicker">${tr?"Скажите по-английски":"Повторите вслух"} · ${esc(LVL_NAME[S.sp.lvl]||"")}</span><span class="spcount">${ico("mic")} ${L.spWords||0} слов</span></div>
+      return `<div class="sptop"><span class="kicker">${ex.ph?"Вспомните фразу по-английски":tr?"Скажите по-английски":"Повторите вслух"}${ex.ph?"":" · "+esc(LVL_NAME[S.sp.lvl]||"")}</span>${ex.ph?"":`<span class="spcount">${ico("mic")} ${L.spWords||0} слов</span>`}</div>
       ${tr?`<div class="coach"><div class="m">${mascot()}</div><div class="bubble spbubble">${esc(ex.ru)}</div></div>`
           :`<div class="shadow"><div class="big">${esc(ex.en)}</div><div class="row" style="flex:0 0 auto">${sayBtn(ex.en)}<button class="say" data-sayslow="${esc(ex.en)}" aria-label="Медленно" title="Медленно">${ico("slow")}</button></div></div>`}
       ${hintTxt&&!done?`<p class="sphint">${esc(hintTxt)}</p>`:""}
-      ${done?`<div class="spres"><p class="diff">${spDiffHTML(ex.en,ex.hit||[])}</p>${ex.heard||ex.text?`<p class="hint">Вы сказали: «${esc(ex.heard||ex.text)}»</p>`:""}</div>`:input}
+      ${done?`<div class="spres"><p class="diff">${spDiffHTML(ex.en,ex.hit||[])}</p>${ex.heard||ex.text?`<p class="hint">${spMode()==="type"?"Вы написали":"Вы сказали"}: «${esc(ex.heard||ex.text)}»</p>`:""}<div class="row" style="gap:10px;align-items:center">${sayBtn(ex.en)}<button class="say" data-sayslow="${esc(ex.en)}" aria-label="Медленно" title="Медленно">${ico("slow")}</button>${recHTML(ex)}</div>${ex.note?`<p class="phnote">${esc(ex.note)}</p>`:""}</div>`:input}
       ${L.lvlMsg?`<p class="okline">${esc(L.lvlMsg)}</p>`:""}
       ${done?"":modes}`;
     }
@@ -4294,12 +4328,12 @@ document.addEventListener("click",e=>{
   if(S.view==="lesson"&&L&&L.state==="answer"){
     const ex=cur();
     if(d.opt!==undefined){ ex.sel=+d.opt; if(ex.type==="pic") say(clean(ex.opts[ex.sel])); render(); if(ready(ex)) check(); return; }
-    if(d.tile!==undefined){ ex.ans.push(+d.tile); say(ex.tiles[+d.tile].w); render(); if(ex.en&&ex.ans.length>=toks(ex.en).length&&ready(ex)) check(); return; }
+    if(d.tile!==undefined){ ex.ans.push(+d.tile); sayRec(ex.tiles[+d.tile].w); render(); if(ex.en&&ex.ans.length>=toks(ex.en).length&&ready(ex)) check(); return; }
     if(d.untile!==undefined){ ex.ans=ex.ans.filter(x=>x!==+d.untile); render(); return; }
     if(d.place!==undefined){ ex.placed.push(+d.place); render(); return; }
     if(d.unplace!==undefined){ ex.placed.splice(+d.unplace,1); render(); return; }
-    if(d.ml!==undefined){ matchTap(ex,"L",+d.ml); if(ready(ex)) check(); return; }
-    if(d.mr!==undefined){ matchTap(ex,"R",+d.mr); if(ready(ex)) check(); return; }
+    if(d.ml!==undefined){ matchTap(ex,"L",+d.ml); return; }
+    if(d.mr!==undefined){ matchTap(ex,"R",+d.mr); return; }
   }
   const a=d.act;
   if(a==="close"){ modal=null; render(); }
@@ -4319,6 +4353,9 @@ document.addEventListener("click",e=>{
   else if(a==="spreveal"){ const ex=cur(); ex.shown=true; render(); if(S.voice) say(ex.en); }
   else if(a==="assoc-ai") assocAI(cur());
   else if(a==="reveal"){ const ex=cur(); ex.shown=true; render(); if(S.voice) say(ex.say); }
+  else if(a==="rec"){ const ex=cur(); if(ex) recStart(ex); }
+  else if(a==="recstop") recStop();
+  else if(a==="recplay"){ const ex=cur(); if(ex) recPlay(ex); }
   else if(a==="aisend") aiSend();
   else if(a==="aihint") aiHint();
   else if(a==="aiend") aiSummary();
@@ -5165,7 +5202,8 @@ const XT={
   oxi:{html:ex=>{ const o=ex.o, x=S.oxx[o.id];
     if(o.ph){ const th=phTheme[o.th]; return `<span class="kicker">Новая фраза · ${esc(th.t)} · ${o.lv===2?"B1":"B2"}</span>
       <div class="oxcard phcard"><div class="prompt"><span class="big">${esc(o.w)}</span>${sayBtn(o.w)}</div>
-      <div class="ru">${esc(o.ru)}</div><p class="phnote">${esc(o.note)}</p></div><p class="hint">Произнесите фразу вслух два раза.</p>`; }
+      <div class="ru">${esc(o.ru)}</div><p class="phnote">${esc(o.note)}</p></div>
+       <p class="hint">Послушайте, повторите вслух два раза${CANREC?" и запишите себя, чтобы сравнить с оригиналом":""}.</p><div class="row" style="gap:10px;flex-wrap:wrap"><button class="say" data-sayslow="${esc(o.w)}" aria-label="Медленно" title="Медленно">${ico("slow")}</button>${recHTML(ex)}</div>`; }
     return `<span class="kicker">Новое слово · ${o.my?"мой словарь":"Oxford 5000"} · ${LV[o.lv]}</span>
     <div class="oxcard"><span class="oxl lv${o.lv}">${LV[o.lv]}</span>
       <div class="prompt"><span class="big">${esc(o.w)}</span>${sayBtn(o.w)}</div><span class="ipa">${esc(o.ipa)}${o.pos?" · "+esc(o.pos):""}</span>
@@ -5738,18 +5776,20 @@ function phUnit(list){
     words:pool.map(o=>[o.w,"",o.ru,""]),build:pool.map(o=>[o.w,o.ru])};
 }
 function exPhBuild(u,i){ const e=exBuild(u,i); e.ref=u.refs[i]; return e; }
+/* active recall: Russian on screen, the learner types or dictates the whole English phrase */
+function exPhRecall(u,i){ const o=u.objs[i]; const e=exSpeak({en:o.w,ru:o.ru,ref:u.refs[i],u},"tr"); e.ph=true; e.note=o.note||""; return e; }
 function phLesson(){
   const t=phQueue(5); if(!t.length) return [];
   const u=phUnit(t), ids=t.map((_,i)=>i), items=[];
-  ids.forEach(i=>{ items.push(exOxi(u,i)); items.push(rnd([exListen,exRu])(u,i)); });
-  if(ids.length>=3) items.push(exMatch(u,shuffle(ids)));
-  shuffle(ids).forEach(i=>items.push(exPhBuild(u,i)));
+  ids.forEach(i=>items.push(exOxi(u,i)));                 // 1. meet: listen, read, say, record yourself
+  shuffle(ids).forEach(i=>items.push(exPhBuild(u,i)));    // 2. assemble from words
+  shuffle(ids).forEach(i=>items.push(exPhRecall(u,i)));   // 3. recall from Russian, typed or dictated
   return items;
 }
 function phRefEx(id){
   const p=phById[id]; if(!p) return null;
   const u=phUnit([p]), b=(S.srs["p:"+id]||{b:1}).b;
-  return b<=2?rnd([exRu,exListen])(u,0):rnd([exPhBuild,exMcq,exPhBuild])(u,0);
+  return b<=1?exPhBuild(u,0):exPhRecall(u,0);
 }
 
 /* ---- auto-advance: an answer moves on by itself ---- */
