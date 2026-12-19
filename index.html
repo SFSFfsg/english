@@ -5740,18 +5740,8 @@ function phRefEx(id){
 
 /* ---- auto-advance: an answer moves on by itself ---- */
 let AUTO=null;
-function autoNext(ex,r){
-  clearTimeout(AUTO);
-  const slow=["own","gt","speak","chat","order"].includes(ex.type);
-  const info=!!wordInfo(ex);
-  const wait=r.ok?(slow?2600:info?4500:1300):(slow?5000:info?6500:3000);
-  AUTO=setTimeout(()=>{ if(S.view==="lesson"&&L&&cur()===ex&&L.state==="checked") next(); },wait);
-  requestAnimationFrame(()=>{ const b=document.querySelector('.lfoot [data-act="next"]'); if(!b) return;
-    b.classList.add("cd"); b.style.setProperty("--cd",wait+"ms");
-    const f=document.querySelector(".lfoot"); if(f&&!f.dataset.hold){ f.dataset.hold=1;
-      const hold=e=>{ if(e.target.closest('[data-act="next"],.say')) return; if(!AUTO) return; clearTimeout(AUTO); AUTO=null; b.classList.remove("cd"); b.classList.add("held"); b.textContent="Дальше →"; };
-      f.addEventListener("pointerdown",hold); } });
-}
+/* no auto-advance: the learner reads the translation and example and taps "Дальше" */
+function autoNext(ex,r){ clearTimeout(AUTO); AUTO=null; }
 
 /* ---- the phrase library ---- */
 let phOpen=null;
