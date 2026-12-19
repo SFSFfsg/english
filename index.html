@@ -3016,15 +3016,32 @@ function audKey(t){ let h=0x811c9dc5; const x=String(t).trim().replace(/\s+/g," 
 function audChunk(c){ if(AUDC[c]) return Promise.resolve(AUDC[c]); if(!AUDQ[c]) AUDQ[c]=fetch(AUDBASE+"a"+String(c).padStart(2,"0")+".mp3").then(r=>{ if(!r.ok) throw 0; return r.arrayBuffer(); }).then(b=>{ AUDOK=true; return AUDC[c]=b; }).catch(()=>{ delete AUDQ[c]; return null; }); return AUDQ[c]; }
 let AUDURL=null;
 function audEl(){ if(!AUDEL){ AUDEL=new Audio(); AUDEL.preload="auto"; } return AUDEL; }
+/* phones allow sound only inside a tap; Web Audio is unlocked once and then plays even after a file has been fetched */
+let ACX=null, ASRC=null; const ADEC={};
+function acx(){ if(!ACX){ const C=window.AudioContext||window.webkitAudioContext; if(C){ try{ ACX=new C(); }catch(e){ ACX=null; } } } return ACX; }
+function acxWake(){ const c=acx(); if(!c) return; try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){} if(c.state!=="running"){ try{ c.resume(); }catch(e){} try{ const b=c.createBuffer(1,1,22050), s=c.createBufferSource(); s.buffer=b; s.connect(c.destination); s.start(0); }catch(e){} } }
+function acxPlay(k,ab,rate,t){
+  const c=acx(); if(!c) return false;
+  const start=buf=>{ try{ if(ASRC){ try{ ASRC.stop(); }catch(e){} } const s=c.createBufferSource(); s.buffer=buf; s.playbackRate.value=rate&&rate<.9?.85:1; s.connect(c.destination); s.start(0); ASRC=s; }catch(e){ sayTTS(t,rate); } };
+  if(ADEC[k]){ start(ADEC[k]); return true; }
+  try{ const p=c.decodeAudioData(ab,d=>{ ADEC[k]=d; start(d); },()=>sayTTS(t,rate)); if(p&&p.catch) p.catch(()=>{}); }catch(e){ return false; }
+  return true;
+}
 function audPlay(t,rate){
   const k=audKey(t), x=typeof AUDX!=="undefined"?AUDX[k]:null; if(x==null) return false; const c=x[0];
-  const go=buf=>{ if(!buf) return false; const a=audEl(); try{ a.pause(); if(AUDURL) URL.revokeObjectURL(AUDURL); AUDURL=URL.createObjectURL(new Blob([buf.slice(x[1],x[1]+x[2])],{type:"audio/mpeg"})); a.src=AUDURL; a.playbackRate=rate&&rate<.9?.85:1; const p=a.play(); if(p&&p.catch) p.catch(()=>sayTTS(t,rate)); }catch(e){ sayTTS(t,rate); } return true; };
+  acxWake();
+  const go=buf=>{ if(!buf) return false;
+    if(acx()&&acxPlay(k,buf.slice(x[1],x[1]+x[2]),rate,t)) return true;
+    const a=audEl(); try{ a.pause(); if(AUDURL) URL.revokeObjectURL(AUDURL); AUDURL=URL.createObjectURL(new Blob([buf.slice(x[1],x[1]+x[2])],{type:"audio/mpeg"})); a.src=AUDURL; a.playbackRate=rate&&rate<.9?.85:1; const p=a.play(); if(p&&p.catch) p.catch(()=>sayTTS(t,rate)); }catch(e){ sayTTS(t,rate); } return true; };
+  if(ADEC[k]&&acx()){ acxPlay(k,null,rate,t); return true; }
   if(AUDC[c]) return go(AUDC[c]);
-  audChunk(c).then(j=>{ if(!go(j)) sayTTS(t,rate); }); return true;
+  audChunk(c).then(b=>{ if(!go(b)) sayTTS(t,rate); }); return true;
 }
 function audPrefetch(texts){ if(typeof AUDX==="undefined") return; const cs=new Set(); texts.forEach(t=>{ if(t){ const x=AUDX[audKey(t)]; if(x) cs.add(x[0]); } }); cs.forEach(audChunk); }
 function audPrefetchLesson(){ if(!L||!L.items) return; const t=[]; L.items.forEach(e=>{ if(e.say) t.push(e.say); if(e.w&&e.w[0]) t.push(clean(e.w[0])); if(e.o){ t.push(e.o.w); if(e.o.ex) t.push(e.o.ex); } if(e.en) t.push(e.en); }); audPrefetch(t); }
 /* iPhone: unlock the audio element with the first touch */
+document.addEventListener("pointerdown",()=>acxWake(),{passive:true});
+document.addEventListener("touchend",()=>acxWake(),{passive:true});
 document.addEventListener("pointerdown",function unlock(){ try{ const a=audEl(); a.src="data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//NwwAAAAAAAAAAAAEluZm8AAAAPAAAACAAAA/oAR0dHR0dHR0dHR0dHYmJiYmJiYmJiYmJifHx8fHx8fHx8fHx8fJaWlpaWlpaWlpaWlrGxsbGxsbGxsbGxsbHLy8vLy8vLy8vLy8vl5eXl5eXl5eXl5eXl////////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQC1AAAAAAAAAP6yysejgAAAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80DEpAAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsSjAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ=="; const p=a.play(); if(p&&p.catch) p.catch(()=>{}); }catch(e){} try{ if("speechSynthesis" in window) speechSynthesis.getVoices(); }catch(e){} document.removeEventListener("pointerdown",unlock); },{once:true});
 const canSpeak=("speechSynthesis" in window && typeof SpeechSynthesisUtterance!=="undefined")||typeof AUDX!=="undefined";
 if(!canSpeak) document.documentElement.classList.add("nospeech");
